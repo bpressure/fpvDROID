@@ -3,7 +3,8 @@
 Goal: receive analog FPV, and HDZero if possible, with an MT7922 (PCIe, `14c3:0616`) in place of the RTL8812BU USB
 adapter, without breaking the RTL8812BU.
 
-As of 2026-12-28, branch `mt7922`. **No code has been ported yet, and nothing has been run on an MT7922 here.** What
+As of 2026-12-28, branch `mt7922`. **The library has been moved to one that knows the card
+(step 2); fpvDROID itself does not take it yet, and nothing has been run on an MT7922 here.** What
 follows comes from reading code and documentation, unless it says "measured" or "checked". The states of the pull requests change:
 look again before relying on them.
 
@@ -27,16 +28,16 @@ look again before relying on them.
 
 ### 2. Move to waybeam-sdr (no MediaTek hardware needed)
 
-- [ ] Point `third_party/wifi-sdr` at [waybeam-sdr](https://github.com/snokvist/waybeam-sdr) `main` (the renamed
-  wifi-sdr). Now pinned: `a79f701`. Looked at: `1e2fdf4`. Leave the drafts #117 and #120 out for now.
-- [ ] Port the three patches in `patches/`, dropping what upstream has by now. Probably the most work here:
-  - `wifi-sdr-0001-playrx-stream.patch` (about 1200 added lines)
-  - `wifi-sdr-0002-winusb-raw-io.patch`
-  - `devourer-0001-playrx-usb.patch`
-- [ ] Bring `native/tools/sim_receiver.cpp`, which stands in for `wsdr::Receiver`, in line with the new `receiver.h`.
-- [ ] Check what else uses the submodule: `patches/firmware/` (compared with the sources by
-  `native/cmake/firmware.cmake`), `scripts/build-web.sh`, `web/CMakeLists.txt`, `.github/workflows/`.
-- [ ] Build, and run the native and desktop tests.
+- [x] `third_party/wifi-sdr` is at [waybeam-sdr](https://github.com/snokvist/waybeam-sdr) `main` (the renamed wifi-sdr),
+  `1e2fdf4`, up from `a79f701`. The drafts #117 and #120 are not in it.
+- [x] The patches ported. Upstream has taken the chip's power-down, the link sleep at the end of a session and the
+  Archer T5U Plus. `wifi-sdr-0002` applies unchanged (checked, not built: Windows only). New in 0001:
+  `RxSettings::centre` works on the MediaTek cards too.
+- [x] The onboard programs in `patches/firmware/` still match their sources; `sim_receiver.cpp` needed no change.
+- [x] Built and tested on macOS (arm64): 301 of 301 native tests; desktop 40 tests, none failed, 5 of them skipped there.
+- [x] The library's and the radio's Linux code compiles (cross-compiled for x86_64, not linked or run).
+- [ ] Build and test on Linux: `scripts/build-desktop-app.sh`.
+- [ ] Android, web and Windows builds (CI does them).
 - [ ] Try an RTL8812BU on real hardware: no regression.
 
 ### 3. Try the card without fpvDROID (on the Linux PC)

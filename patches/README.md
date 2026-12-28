@@ -7,15 +7,15 @@ fpvDROID itself, and are regenerated against the submodule commits this reposito
 | Patch | Applies in | What it carries |
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | Play RX's: `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's own** are listed below |
-| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the RTL8812BU's chip powered down (RX filter closed, TRX off, card-disable) as the device goes, on USB too: devourer leaves it powered there, and an adapter left plugged into a phone after a session kept drawing from its battery (an LG G7's figures: the USB 3 link sleep entry below); the 8822B's radio tables wait 100 us at a `0xfe` entry, as the vendor's driver does, not 50 ms, which took 0.3 s of every open; and on Windows the short waits as the 8822B's firmware is loaded last as long as they say (`precise_delay_us`, devourer's own), not 1 to 2 ms each: now and then the firmware does not come up at the first try, and it took 10 s until the second |
+| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the 8822B's radio tables wait 100 us at a `0xfe` entry, as the vendor's driver does, not 50 ms, which took 0.3 s of every open; and on Windows the short waits as the 8822B's firmware is loaded last as long as they say (`precise_delay_us`, devourer's own), not 1 to 2 ms each: now and then the firmware does not come up at the first try, and it took 10 s until the second |
 | `wifi-sdr-0002-winusb-raw-io.patch` | `third_party/wifi-sdr`, over 0001 | **fpvDROID's**, for the [desktop app](../docs/desktop.md) on Windows: the stream's reads go straight to the USB driver (WinUSB's raw I/O, `InOrderReader::raw_io`, set at every start). Without it WinUSB hands on the reads that wait one at a time, and at 40 MS/s the chip loses banks in between. It needs libusb 1.0.30, which the desktop app builds; with an older one, and on every other system, it is nothing. On a real adapter (RTL8812BU, Windows 11, 2026-12-25) WinUSB takes it, and 40 MS/s streams with it; what is lost there without it was not measured |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 
 ## What wifi-sdr itself does
 
-The submodule follows [snokvist/wifi-sdr](https://github.com/snokvist/wifi-sdr)'s `main` (a79f701, 2026-12-15; the
-same commit as kepyur's own pin). Until 2026-12-17 it followed `gilankpam/wifi-sdr`'s `kepyur-base` (6b70d22, of
+The submodule follows [snokvist/waybeam-sdr](https://github.com/snokvist/waybeam-sdr)'s `main` (1e2fdf4, 2026-12-26).
+That is wifi-sdr under its new name; the folder here, and these pages, keep the old one. Until 2026-12-17 it followed `gilankpam/wifi-sdr`'s `kepyur-base` (6b70d22, of
 2026-12-01), and most of what this patch carried has since been taken into wifi-sdr, much of it from fpvDROID
 ([snokvist/wifi-sdr#41](https://github.com/snokvist/wifi-sdr/issues/41) has the list). What fpvDROID relies on
 wifi-sdr for, beside the patch:
@@ -47,6 +47,13 @@ wifi-sdr for, beside the patch:
   **USB 2 link measured at open** (continuous only at rates it carries).
 - **The gain changed while the stream runs** (`StreamCfg::live_igi`), each bank stamped with the gain it was taken
   at (`BankMeta::gain_db`); a transfer the chip refuses is sent again (`RxStatus::gain_retries`).
+- **The USB 3 link may sleep again when a session ends** (`Session::allow_link_sleep`), and **the chip is powered down as
+  the device goes** (devourer's `usb_power_down`): both fpvDROID's, upstream since. An LG G7 with the screen off, after a
+  session with the adapter left plugged in: 285 mA with neither, 165 with the power-down alone, 111-113 with both (95 with
+  a freshly plugged adapter, at USB 2). On a computer the link stays awake (below).
+- **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`; fpvDROID issue 63; why
+  it is taken as the same chip: [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter
+  of the app's USB filter against the table.
 - **The posted bulk-IN transfers** as a setting (`RxSettings::depth`: the radio asks for 768 for a watch at
   40 MS/s), and a run that posts what the kernel's usbfs memory allows (64 at least).
 - **The web build's bulk-IN reader**: wifi-sdr's `web/site/wsdr_bulkin.js` (fpvDROID's `scripts/build-web.sh` copies
@@ -115,7 +122,8 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
      does not ask a second time), and an adapter that was pulled out is reported so half a second later than before.
   2. After a stall, the RX DMA is pulsed (above).
   3. The link is set up again with the adapter open (`Session::relink`): its sleep refused once more, which a port
-     reset undoes, and the interface selected again. The Receiver then starts the stream again.
+     reset undoes, and the interface selected again. (wifi-sdr refuses the sleep before the next run instead; the patch
+     takes that out, as a port reset after `relink` would go unseen with it.) The Receiver then starts the stream again.
 
   It used to ask once, straight away, and call the adapter lost: on a Galaxy Z Fold8 (fpvDROID issue 115) 7 times in
   167 s, each an open of 2 to 12 s, with the chip answering again within 0.16 s wherever the log shows it. With
@@ -173,11 +181,6 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,
   `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one place (`DebugSwitches` in
   `receiver.cpp`).
-- **The USB 3 link may sleep again when a session ends** (`Session::~Session`; both ways in
-  `Session::allow_link_sleep`): `Session::open` has the 8812BU refuse the host's U1 and U2 (above), and a session
-  that ended left it refusing, so an adapter left plugged into a phone held its idle link awake. An LG G7 with the
-  screen off, after a session: 285 mA with neither this nor the devourer patch's power-down, 165 with the power-down
-  alone, 111-113 with both (95 with a freshly plugged adapter, at USB 2).
 - **On a computer the USB 3 link never sleeps** (`kComputer` in `session.cpp`; not on Android or in the web build, where
   it was not tried): the 8812BU refuses U1 and U2 before the bring-up too, and goes on refusing them after the session.
   Behind two hubs of a Windows 11 PC (2026-12-25, a generic `0bda:b812`), with the sleep allowed as after every reset,
@@ -188,11 +191,8 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   by how busy the PC was), and the adapter stays after the session. The 4 that failed lost the adapter while the PHY
   tables were loaded, and why is not known: 0xFF08 was clear all through the 12 bring-ups in which it was watched (none
   of them failed). On the PC's own port 12 of 12 got through without the change.
-- **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`), which turned it
-  away as "not the requested adapter" (fpvDROID issue 63; why it is taken as the same chip:
-  [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the app's USB filter
-  against the table. wifi-sdr's own udev rules and studio do not have it (fpvDROID uses neither): an upstream change
-  would add it there too.
+- **The MediaTek cards take `RxSettings::centre` too** (`receiver_mt7922.cpp`), and `Receiver::close` builds where there
+  is no `close()` for their device node (macOS, Windows). Compiled for Linux, not run on a card.
 - **`WSDR_FW_PREBUILT`** (a CMake setting): a folder with the receive core's onboard programs already assembled, for a
   computer without mipsel binutils (below).
 
@@ -237,5 +237,7 @@ The first takes in all that is changed in the tree, so make it in one without `w
 third_party/wifi-sdr apply -R ../../patches/wifi-sdr-0002-winusb-raw-io.patch` takes that out). That one is the diff of
 `src/bulkin88xx.h` against the tree with 0001 in.
 
-A checkout made before 2026-12-17 has the submodule's remote at `gilankpam/wifi-sdr`, which lacks the new pin: run
-`git submodule sync third_party/wifi-sdr` once, then `git submodule update`.
+A checkout made before 2026-12-28 has the submodule's remote at the old address (before 2026-12-17 at
+`gilankpam/wifi-sdr`, which lacks the new pin), and the old patches in its tree. Once: `git submodule sync
+third_party/wifi-sdr`, then `git submodule update --force`, and the same two in `third_party/wifi-sdr` for
+`external/devourer`.
